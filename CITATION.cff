@@ -8,6 +8,7 @@ abstract: Zotero 9+ plugin that reconciles and completes item metadata by lookin
 authors:
 - family-names: Heller
   given-names: Raban
+  affiliation: "Ulm University; Technische Universität Berlin; Charité – Universitätsmedizin Berlin"
 - family-names: Elsinghorst
   given-names: Paul
 version: 0.1.0

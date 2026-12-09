@@ -6,7 +6,8 @@
   "description": "<p>Metadata Mender is a plugin for the Zotero reference manager that completes and corrects bibliographic records by querying public services. Using a digital object identifier, PubMed identifier or CRAN package name, it looks entries up against PubMed, OpenAlex, Crossref, Semantic Scholar, OpenAIRE, Unpaywall, CORE and CRAN, and fills in fields that are missing or inconsistent. It additionally records citation counts, an OpenAlex-derived indicator of journal impact, and any link to an openly accessible version of the document. It is aimed at researchers who want reference libraries that are accurate enough to cite from directly.</p>",
   "creators": [
     {
-      "name": "Heller, Raban"
+      "name": "Heller, Raban",
+      "affiliation": "Ulm University; Technische Universität Berlin; Charité – Universitätsmedizin Berlin"
     },
     {
       "name": "Elsinghorst, Paul"
