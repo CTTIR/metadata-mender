@@ -25,6 +25,7 @@ format:
   html:
     include-in-header:
       - file: colour-mode.html
+      - file: greyscale-mode.html
       - text: '<script defer data-domain="cttir.github.io/metadata-mender" src="https://analytics.hellebo.de/js/script.file-downloads.outbound-links.js"></script>'
     theme:
       dark: darkly

@@ -1,0 +1,90 @@
+<!-- Greyscale option for the colour mode menu: grey page with raised contrast, kept in localStorage. -->
+<style>
+html.greyscale-mode{filter:grayscale(1) contrast(1.5)}
+.greyscale-group{border-top:1px solid #8797a8;margin-top:4px;padding-top:4px}
+.greyscale-toggle svg{width:20px;height:20px;flex:0 0 20px}
+.dropdown-item.greyscale-toggle{display:flex;align-items:center;gap:.5rem}
+.dropdown-item.greyscale-toggle[aria-checked=true]::after{content:"\2713";margin-left:auto}
+.greyscale-toggle.quarto-navigation-tool{background:none;border:0;color:inherit;display:inline-flex;align-items:center}
+.greyscale-toggle.quarto-navigation-tool[aria-pressed=true]{opacity:1;box-shadow:inset 0 -2px 0 currentColor}
+@media print{html.greyscale-mode{filter:none}}
+</style>
+<script>
+(() => {
+  const key = 'greyscale-mode';
+  const root = document.documentElement;
+  let on = false;
+  try { on = localStorage.getItem(key) === 'on'; } catch (_) {}
+  root.classList.toggle(key, on);
+  const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s-6 6.5-6 11a6 6 0 0 0 12 0c0-4.5-6-11-6-11Z"/><path fill="currentColor" d="M12 20a6 6 0 0 1-6-6c0-2 1.2-4.4 2.6-6.4L12 20Z"/></svg>';
+  const buttons = [];
+  function sync() {
+    root.classList.toggle(key, on);
+    for (const b of buttons) b.setAttribute(b.dataset.state, String(on));
+  }
+  function flip() {
+    on = !on;
+    try { localStorage.setItem(key, on ? 'on' : 'off'); } catch (_) {}
+    sync();
+  }
+  function make(cls, state, text) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls + ' greyscale-toggle';
+    b.dataset.state = state;
+    b.title = 'Greyscale, high contrast';
+    if (state === 'aria-checked') b.setAttribute('role', 'menuitemcheckbox');
+    b.innerHTML = icon + (text ? 'Greyscale' : '');
+    if (!text) b.setAttribute('aria-label', b.title);
+    b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); flip(); });
+    buttons.push(b);
+    return b;
+  }
+  function attach() {
+    if (buttons.length) return true;
+    const panel = document.getElementById('cttir-mode-panel');
+    if (panel) {
+      const group = document.createElement('div');
+      group.className = 'greyscale-group';
+      group.append(make('', 'aria-pressed', true));
+      panel.append(group);
+      panel.addEventListener('keydown', e => {
+        if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+        const items = Array.from(panel.querySelectorAll('button'));
+        const i = items.indexOf(document.activeElement);
+        if (i < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+      }, true);
+      sync();
+      return true;
+    }
+    const menu = document.querySelector('[aria-labelledby="dropdown-lightswitch"]');
+    if (menu && menu.querySelector('[data-bs-theme-value]')) {
+      const sep = document.createElement('li');
+      sep.innerHTML = '<hr class="dropdown-divider">';
+      const li = document.createElement('li');
+      li.append(make('dropdown-item', 'aria-checked', true));
+      menu.append(sep, li);
+      sync();
+      return true;
+    }
+    return false;
+  }
+  function fallback() {
+    if (attach()) return;
+    const quarto = document.querySelectorAll('.quarto-color-scheme-toggle');
+    for (const t of quarto) t.after(make('quarto-navigation-tool px-1', 'aria-pressed', false));
+    sync();
+  }
+  function start() {
+    if (attach()) return;
+    const watch = new MutationObserver(() => { if (attach()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => { watch.disconnect(); fallback(); }, 1500);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+</script>
