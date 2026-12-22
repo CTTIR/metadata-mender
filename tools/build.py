@@ -28,18 +28,17 @@ def source_files():
 
     for name in ("manifest.json", "bootstrap.js", "LICENSE"):
         checked(ROOT / name)
-    for directory in ("content", "locale"):
+    for directory in ("content", "content/icons", "locale", "locale/en-US"):
         base = ROOT / directory
         if base.is_symlink() or not base.is_dir():
             raise ValueError(f"Runtime directory must be a real source directory: {directory}")
-        for parent, directories, names in os.walk(base, followlinks=False):
-            directories[:] = [name for name in directories if not name.startswith(".")]
-            for name in directories:
-                if (Path(parent) / name).is_symlink():
-                    raise ValueError("Runtime directory symlinks are not permitted")
-            for name in names:
-                if not name.startswith("."):
-                    checked(Path(parent) / name)
+    for name in ("content/metadata-mender.js", "content/preferences.xhtml",
+                 "content/icons/icon_at_48.png", "content/icons/icon_at_96.png",
+                 "locale/en-US/metadata-mender.ftl"):
+        checked(ROOT / name)
+    icons = json.loads((ROOT / "manifest.json").read_text())["icons"]
+    if icons != {str(size): f"content/icons/icon_at_{size}.png" for size in (48, 96)}:
+        raise ValueError("Manifest icons differ from the packaged icons")
     return sorted(files)
 
 
@@ -53,6 +52,8 @@ def metadata():
     if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Manifest version must have the form X.Y.Z")
     application = manifest["applications"]["zotero"]
+    if application["update_url"] != "https://cttir.github.io/metadata-mender/update.json":
+        raise ValueError("Unexpected update feed location")
     updates = json.loads((ROOT / "update.json").read_text())["addons"][application["id"]]["updates"]
     matches = [entry for entry in updates if entry["version"] == version]
     if len(matches) != 1:

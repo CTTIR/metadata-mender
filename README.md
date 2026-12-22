@@ -4,7 +4,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21889980.svg)](https://doi.org/10.5281/zenodo.21889980)
 
-A Zotero 9–10.0 plugin that reconciles and completes item metadata by looking up the
+A Zotero 9–11 plugin that reconciles and completes item metadata by looking up the
 item's **DOI**, **PMID**, or **CRAN package id** against eight free databases —
 **PubMed (NCBI E-utilities)**, **OpenAlex**, **Crossref**, **Semantic Scholar**,
 **OpenAIRE** (grey literature), **Unpaywall**, **CORE**, and **CRAN** (R
@@ -78,7 +78,10 @@ All keys are **optional**. Configure them in
 
 Default order: `pubmed,openalex,crossref,semanticscholar,openaire,unpaywall,core,cran`.
 
-The first source with a non-empty value for a given field wins. PubMed and
+The first verified source with a non-empty value for a field wins. If providers
+return conflicting stable identifiers, the item is left unchanged for review.
+Only an explicit **Overwrite** setting allows replacing reviewed fields.
+OpenAIRE uses the [Graph v3 API](https://graph.openaire.eu/docs/apis/graph-api/overview/). PubMed and
 OpenAlex are queried first because they have the highest signal for the
 biomedical items most users curate; the others fill gaps. Citation count is
 pinned to OpenAlex regardless of priority (with a fallback). The separately
@@ -173,12 +176,9 @@ on upgrade: check **Update mode** if an earlier version enabled overwrite.
 
 ## Install
 
-**Declared compatibility:** Zotero 9.0 through 10.0.x. See the
-[qualification record](docs/AUDIT-2026-11-03.md) for tested behavior and limits.
-
-No GitHub release asset was available at the 2026-11-03 audit. The supported
-first-use path is to build the current candidate locally using the commands
-below. The existing archived DOI does not provide this candidate installer.
+The **0.6.2** candidate targets Zotero 9 through 11. Linux desktop checks
+covered all three major versions using disposable libraries. Start with **Fill
+empty fields only** in a test profile. The GitHub installer is unpublished.
 
 1. Build and verify `metadata-mender-0.6.2.xpi` as described in **Build from source**.
 2. In Zotero: **Tools → Plugins → gear icon → Install Plugin From File…**
@@ -198,14 +198,14 @@ No dependency installation is needed. From the repository root:
 node --test tests/*.test.js
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ./build.sh
-python3 tools/build.py --check-source metadata-mender-0.6.2.xpi
+python3 tools/build.py --check metadata-mender-0.6.2.xpi
 ```
 
 Produces the current XPI deterministically and verifies its runtime files against source.
 `--check-source` reports whether the checksum also matches existing update metadata; it does not qualify a release.
-The strict `--check` command and tag-triggered release job still require that checksum to match.
-The existing `update.json` is preserved while this source candidate remains unreleased. Identical rebuilds reuse the existing artifact;
-a different artifact at the same path is preserved and causes an actionable error.
+CI and the tag-triggered release job both require a matching checksum.
+The root `update.json` describes the candidate. Identical rebuilds reuse the existing
+artifact. A different artifact at the same path is preserved and causes an error.
 Use a separate output directory or increment the version after source changes.
 Runtime symlinks and output directories inside source subdirectories are refused. Install this local XPI using
 the steps above, then first try one disposable reference in a separate library
@@ -233,17 +233,10 @@ or tag was created by this audit. After desktop qualification and release approv
 2. Push the matching `v0.6.2` tag. The existing CI release job builds and attaches
    the XPI. Download that actual asset and verify its SHA-256 before offering it
    as an update.
-3. The current Quarto workflow renders only `docs/`; it does not serve the root
-   `update.json` at the manifest's declared update URL. Once the release asset
-   exists, copy the verified update file to `docs/update.json`, list `update.json`
-   under `project.resources` in `docs/_quarto.yml`, and publish that documentation
-   change. Verify the public endpoint returns the exact reviewed JSON and that its
-   download URL and checksum resolve to the released XPI. Do not publish an update
-   offer before its asset exists.
-
-The release, public update endpoint and real desktop installation are separate
-observations from a successful local build. [Release qualification evidence](docs/AUDIT-2026-11-03.md)
-records their current status.
+3. The Quarto site serves the separate `docs/update.json` file. Keep its update
+   list empty until the released asset is verified. For the approved release,
+   copy the verified offer into that file and change the feed test to check the
+   released hash and URL. Render the site and verify the deployed feed and asset.
 
 ## Notes & limitations
 
@@ -296,8 +289,7 @@ If Metadata Mender contributes to a publication, please cite it.
 > Unpaywall, CORE, and CRAN* (Version 0.6.2) [Computer software].
 > https://github.com/CTTIR/metadata-mender
 
-The archived 0.1.0 release has the DOI shown below. Do not treat that
-version-specific archive as a deposit of the local 0.6.2 candidate.
+The historical citation below describes 0.1.0. The 0.6.2 candidate remains unpublished.
 
 ## Links
 
@@ -311,7 +303,7 @@ version-specific archive as a deposit of the local 0.6.2 candidate.
 
 ## Archived citation
 
-The existing archived release is:
+The repository records this earlier citation.
 
 > Heller, R. (2026). *Metadata Mender: Reconciling Zotero item metadata against public bibliographic services* (Version 0.1.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.21889980
 
@@ -354,6 +346,6 @@ python3 tools/test_zotero.py --zotero /Applications/Zotero.app/Contents/MacOS/zo
 
 The output directory must be new. The runner checks packaged bytes against this checkout, creates a fresh profile and synthetic data directory, verifies those actual paths inside Zotero, exercises real database operations and addon lifecycle, then stops only its owned child process group. Existing/default profiles are refused. Logs, exact host version, source/artifact hashes and fixture results remain in the output directory. No release is created and normal tests never launch or install the plugin.
 
-Bundled Word/LibreOffice installers, automatic sync, connector server, update checks, streaming, translator updates and retraction checks are disabled in the disposable profile. Fixture provider responses are local; these settings are not an operating-system network sandbox. The launcher supports macOS and Linux; Linux requires a display such as a separately managed Xvfb session. Actual host support must be qualified on each target version; the local reference run used Zotero 10.0.9. Python/Node unit tests remain separate from this opt-in desktop check.
+Bundled Word/LibreOffice installers, automatic sync, connector server, update checks, streaming, translator updates and retraction checks are disabled in the disposable profile. Fixture provider responses are local; these settings are not an operating-system network sandbox. The launcher supports macOS and Linux; Linux requires a display such as a separately managed Xvfb session. Actual host support must be qualified on each target version; the Linux checks included Zotero 10.0.10 and 11.0. Python/Node unit tests remain separate from this opt-in desktop check.
 
 Fluent registration uses the constructors exposed by the actual Zotero window, retries when a window becomes available, and unregisters its source on unload. The shipped strings are English; hosts without the Fluent API retain the explicit English fallback.

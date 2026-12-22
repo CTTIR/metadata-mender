@@ -55,3 +55,12 @@ test('unavailable Fluent API retains explicit fallback without false registratio
   f.context.shutdown();
   assert.equal(f.removed.length,0);
 });
+
+test('unified Zotero plugin localization is reused and stays owned by the host', () => {
+  const f = setup();
+  f.window.L10nRegistry.getInstance().hasSource = name => name === "zotero-plugins";
+  f.context.registerLocalization(f.window);
+  f.context.shutdown();
+  assert.equal(f.sources.length, 0);
+  assert.equal(f.removed.length, 0);
+});

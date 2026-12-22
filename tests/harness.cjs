@@ -44,7 +44,7 @@ function item(options = {}) {
   return {
     id: 1, key: "SYNTH001", libraryID: 1, itemTypeID: 2, deleted: !!options.deleted,
     saves: 0, reloads: 0, writes: [],
-    isRegularItem: () => true, hasChanged: () => changed || pendingTags !== null,
+    isRegularItem: () => true, isEditable: () => true, hasChanged: () => changed || pendingTags !== null,
     getField: field => fields[field] || "", getCreators: () => clone(creators), getTags: () => clone(pendingTags || tags),
     setField(field, value) {
       this.writes.push(field);

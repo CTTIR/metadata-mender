@@ -22,6 +22,18 @@ async function runFixtureGate() {
       throw new Error('Synthetic library did not become selectable in the native UI');
     }
     await pane.itemsView.waitForLoad();
+    if (parseInt(Zotero.version, 10) >= 11) {
+      const first = pane.libraryView;
+      pane.newLibraryTab();
+      for (let i = 0; i < 200 && (pane.libraryView === first || !pane.libraryView?.loaded); i++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (!pane.libraryView?.loaded || pane.libraryView === first) {
+        throw new Error("Second library tab did not load");
+      }
+      await pane.itemsView.waitForLoad();
+      evidence.checks.push("second library tab active before plugin installation");
+    }
     const {AddonManager} = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
     const file = Components.classes['@mozilla.org/file/local;1'].createInstance(Components.interfaces.nsIFile);
     file.initWithPath(settings.artifact);

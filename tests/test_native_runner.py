@@ -1,5 +1,8 @@
 """Safety boundaries of the opt-in native host launcher; never starts Zotero."""
 import argparse
+import io
+import warnings
+import zipfile
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -16,6 +19,29 @@ spec.loader.exec_module(runner)
 
 
 class NativeRunnerTests(unittest.TestCase):
+    def test_only_complete_source_matching_archives_are_accepted(self):
+        def bundle(problem=None):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                for name in runner.runtime_files():
+                    if name == "bootstrap.js" and problem == "missing":
+                        continue
+                    source = ROOT / name if name == "LICENSE" else runner.PLUGIN / name
+                    archive.writestr(name, b"changed" if problem == "changed" and name == "LICENSE"
+                                     else source.read_bytes())
+                if problem == "extra":
+                    archive.writestr("private.txt", b"unreviewed")
+                if problem == "duplicate":
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", UserWarning)
+                        archive.writestr("LICENSE", b"duplicate")
+            return data.getvalue()
+
+        self.assertIn("applications", runner.validate_artifact(bundle()))
+        for problem in ("missing", "extra", "duplicate", "changed"):
+            with self.subTest(problem=problem), self.assertRaises(ValueError):
+                runner.validate_artifact(bundle(problem))
+
     def test_existing_directory_and_contents_are_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)

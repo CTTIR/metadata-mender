@@ -8,7 +8,7 @@ author: "Raban Heller"
 
 ## What it is
 
-**Metadata Mender** is a Zotero 9–10.0 plugin that *mends* incomplete records
+**Metadata Mender** is a Zotero 9–11 plugin that *mends* incomplete records
 in an existing library. For each item, the DOI, PMID or CRAN package
 identifier is checked against eight free databases. Missing information is
 added for the title, journal, volume/issue/pages, ISSN, authors, abstract, URL
@@ -21,10 +21,11 @@ literature search.
 
 ## Install
 
-**Declared compatibility:** Zotero 9.0 through 10.0.x. Current qualification
-and limitations are recorded in [the audit](AUDIT-2026-11-03.md).
+**Declared compatibility:** Zotero 9 through 11. Linux desktop checks covered all
+three major versions. Conflicting provider identifiers leave the item unchanged.
+Only explicit overwrite mode permits replacing reviewed values.
 
-No GitHub release asset was available at the 2026-11-03 audit. Build the current
+The 0.6.2 candidate has no published GitHub installer. Build the current
 local candidate using **Build from source** below.
 
 1. Build and verify `metadata-mender-0.6.2.xpi` locally.

@@ -34,6 +34,7 @@ Zotero.MetadataMender = {
     this.id = id;
     this.version = version;
     this.rootURI = rootURI;
+    this._stopped = false;
     this._setDefaultPrefs();
     this.RateLimiter.reset();
     this._sourceCache = {};
@@ -42,6 +43,7 @@ Zotero.MetadataMender = {
   },
 
   shutdown() {
+    this._stopped = true;
     this._cancelRequested = true;
     this.initialized = false;
   },
@@ -299,14 +301,16 @@ Zotero.MetadataMender = {
   // =========================================================================
   // Identifier extraction
   // =========================================================================
+  _extraIdentifiers(item, field) {
+    const marker = new RegExp("^\\s*" + field + "\\s*:\\s*(.*)$", "i");
+    return (item.getField("extra") || "").split(/[\r\n\u2028\u2029]/)
+      .map(line => marker.exec(line)).filter(Boolean).map(match => match[1].trim());
+  },
+
   _getDOI(item) {
-    let doi;
-    try { doi = item.getField("DOI"); } catch (e) { doi = ""; }
-    if (doi) return this._normalizeDOI(doi);
-    const extra = item.getField("extra") || "";
-    const m = extra.match(/^\s*DOI:[ \t]*(\S+)/im);
-    if (m) return this._normalizeDOI(m[1]);
-    return null;
+    const native = this._validField(item, "DOI") && item.getField("DOI");
+    const doi = native || this._extraIdentifiers(item, "DOI")[0];
+    return doi ? this._normalizeDOI(doi) : null;
   },
 
   _normalizeDOI(doi) {
@@ -317,13 +321,8 @@ Zotero.MetadataMender = {
   },
 
   _getPMID(item) {
-    try {
-      const v = item.getField("PMID");
-      if (v) return String(v).trim();
-    } catch (e) { /* no native PMID field — read from Extra below */ }
-    const extra = item.getField("extra") || "";
-    const m = extra.match(/^\s*PMID:[ \t]*(\d+)/im);
-    return m ? m[1] : null;
+    const native = this._validField(item, "PMID") && item.getField("PMID");
+    return native ? String(native).trim() : this._extraIdentifiers(item, "PMID")[0] || null;
   },
 
   _normalizePMCID(value) {
@@ -345,28 +344,23 @@ Zotero.MetadataMender = {
       const m = url.match(/^https?:\/\/cran\.r-project\.org\/(?:package=([A-Za-z][A-Za-z0-9.]*)\/?|web\/packages\/([A-Za-z][A-Za-z0-9.]*)(?:\/(?:index\.html)?)?)(?:[?#].*)?$/i);
       if (m) return m[1] || m[2];
     } catch (e) { /* item type lacks URL field — fine */ }
-    const extra = item.getField("extra") || "";
-    const m = extra.match(/^\s*CRAN:[ \t]*([A-Za-z][A-Za-z0-9.]*)[ \t]*$/im);
-    return m ? m[1] : null;
+    return this._extraIdentifiers(item, "CRAN")[0] || null;
   },
 
   _identifierProblem(item) {
-    const extra = item.getField("extra") || "";
     for (const [field, normalize, valid] of [
       ["DOI", value => this._canonicalDOI(value), /^10\.\d{4,9}\/\S+$/],
-      ["PMID", value => String(value).trim(), /^\d+$/],
+      ["PMID", value => String(value).trim(), /^[1-9]\d*$/],
     ]) {
-      const values = [];
-      try { if (item.getField(field)) values.push(item.getField(field)); } catch (_) { /* unsupported native field */ }
-      for (const match of extra.matchAll(new RegExp("^\\s*" + field + ":[ \\t]*([^\\r\\n]+)$", "gim"))) {
-        if (match[1].trim()) values.push(match[1]);
-      }
+      const values = this._extraIdentifiers(item, field);
+      const native = this._validField(item, field) && item.getField(field);
+      if (native) values.push(native);
       const normalized = values.map(normalize);
       if (normalized.some(value => !valid.test(value)) || new Set(normalized).size > 1) {
-        return `${field} identifiers are invalid or conflict; review before lookup`;
+        return field + " identifiers are invalid or conflict; review before lookup";
       }
     }
-    const packages = [...extra.matchAll(/^\s*CRAN:[ \t]*([^\r\n]+)$/gim)].map(match => match[1].trim());
+    const packages = this._extraIdentifiers(item, "CRAN");
     const chosen = this._getCRAN(item);
     if (chosen) packages.push(chosen);
     if (packages.some(value => !/^[A-Za-z][A-Za-z0-9.]*$/.test(value)) || new Set(packages).size > 1) {
@@ -605,12 +599,11 @@ Zotero.MetadataMender = {
 
   // OpenAIRE Graph API — broad European/funded research coverage including
   // theses, working papers, reports, and other grey literature that Crossref
-  // doesn't index.  No key required.  Endpoint and parameter name follow the
-  // v1 Graph API (graph.openaire.eu/docs/apis/graph-api/).
+  // doesn't index. See graph.openaire.eu/docs/apis/graph-api/overview/ for V3.
   async fetchOpenAIRE({ doi }) {
     if (!doi) return null;
     const url =
-      `https://api.openaire.eu/graph/v1/researchProducts` +
+      `https://api.openaire.eu/graph/v3/research-products` +
       `?pid=${encodeURIComponent(doi)}&pageSize=1`;
     const data = await this.RateLimiter.schedule("openaire", () => this._get(url));
     const results = data && data.results;
@@ -619,10 +612,13 @@ Zotero.MetadataMender = {
 
     const rec = {};
     const pickStr = (v) => (Array.isArray(v) ? v[0] : v);
-    if (r.title) rec.title = pickStr(r.title);
+    if (r.mainTitle) rec.title = pickStr(r.mainTitle);
     if (r.publicationDate) rec.date = r.publicationDate;
     if (r.publisher) rec.publisher = r.publisher;
-    if (r.description) rec.abstractNote = pickStr(r.description);
+    const abstract = pickStr(r.descriptions);
+    if (typeof abstract === "string") {
+      rec.abstractNote = abstract.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    }
 
     const c = r.container;
     if (c) {
@@ -637,6 +633,7 @@ Zotero.MetadataMender = {
 
     if (Array.isArray(r.authors)) {
       rec.creators = r.authors.map((a) => {
+        if (a.surname) return { firstName: a.name || "", lastName: a.surname, creatorType: "author" };
         const name = a.fullName || a.name || "";
         // OpenAIRE often gives names in "Last, First" form — handle explicitly.
         if (name.includes(",")) {
@@ -663,7 +660,8 @@ Zotero.MetadataMender = {
     // first open-access one as our OA PDF candidate.
     if (Array.isArray(r.instances)) {
       const open = r.instances.find(
-        (i) => i.accessRight === "OPEN" || i.accessRight === "OPEN ACCESS"
+        i => i.accessRight?.label === "OPEN" && i.urls?.length
+          && i.pids?.some(p => p.scheme === "doi" && this._canonicalDOI(p.value) === this._canonicalDOI(doi))
       );
       if (open) {
         const url2 = Array.isArray(open.urls) ? open.urls[0] : open.url;
@@ -844,7 +842,7 @@ Zotero.MetadataMender = {
         .map(field => candidate[field] && candidate[field]["date-parts"] && candidate[field]["date-parts"][0][0]);
       if (this._titleSimilar(title, candidateTitle) < 0.92 || !allowedTypes.includes(candidate.type)
           || !years.some(value => Number.isInteger(value) && Math.abs(value - Number(year)) <= 1)
-          || !(candidate.author || []).some(value => this._nameKey(value.family || value.name) === this._nameKey(author.lastName))
+          || this._nameKey(candidate.author?.[0]?.family || candidate.author?.[0]?.name) !== this._nameKey(author.lastName)
           || !(candidate["container-title"] || []).some(value => this._nameKey(value) === this._nameKey(journal))) continue;
       const doi = this._canonicalDOI(candidate.DOI);
       if (/^10\.\d{4,9}\/\S+$/.test(doi)) matches.add(doi);
@@ -966,13 +964,39 @@ Zotero.MetadataMender = {
   _writeProblem(item) {
     if (!item || !item.isRegularItem() || item.deleted) return "item is missing, trashed, or not a reference";
     const library = Zotero.Libraries.get(item.libraryID);
-    if (!library || !library.editable) return "library is read-only";
+    if (!library || !library.editable || !item.isEditable()) return "library or item is read-only";
     if (item.hasChanged()) return "item has pending edits";
-    if (this._cancelRequested) return "operation cancelled";
+    if (this._cancelRequested || this._stopped) return "operation cancelled";
+    return null;
+  },
+
+  _conflictingIdentifiers(records) {
+    for (const key of ["DOI", "PMID", "PMCID", "arXivID", "openalexID"]) {
+      const values = Object.values(records).map(record => record[key]).filter(Boolean)
+        .map(value => key === "DOI" ? this._canonicalDOI(value) : String(value));
+      if (new Set(values).size > 1) return key + " differs between providers";
+    }
     return null;
   },
 
   _checkIdentity(ids, record, source) {
+    // Secondary identifiers and values written to Extra must be safe single lines.
+    for (const key of ["DOI", "PMID", "PMCID", "arXivID", "openalexID",
+        "versionNumber", "cranLicense", "cranUpstreamUrl", "oaPdfUrl", "coreFullTextUrl"]) {
+      const value = record[key];
+      if (value != null && (typeof value !== "string" || /[\r\n\u2028\u2029]/.test(value))) {
+        return "Invalid provider value for " + key;
+      }
+    }
+    if (record.DOI && !/^10\.\d{4,9}\/\S+$/.test(this._canonicalDOI(record.DOI))) return "Malformed DOI";
+    if (record.PMID && !/^[1-9]\d*$/.test(record.PMID)) return "Malformed PMID";
+    if (record.PMCID && !/^PMC[1-9]\d*$/.test(record.PMCID)) return "Malformed PMCID";
+    if (record.openalexID && !/^W[1-9]\d*$/.test(record.openalexID)) return "Malformed OpenAlex ID";
+    for (const key of ["url", "cranUpstreamUrl", "oaPdfUrl", "coreFullTextUrl"]) {
+      if (record[key] && (typeof record[key] !== "string" || !/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(record[key]))) {
+        return "Invalid provider URL";
+      }
+    }
     if (source === "cran") {
       return ids.cran && record.CRAN === ids.cran ? null : "CRAN package identity differs";
     }
@@ -987,6 +1011,7 @@ Zotero.MetadataMender = {
     const records = {};
     const errors = {};
     for (const src of priority) {
+      if (this._cancelRequested) break;
       try {
         let rec = null;
         if (src === "openalex") rec = await this.fetchOpenAlex({ doi, pmid });
@@ -1256,23 +1281,19 @@ Zotero.MetadataMender = {
 
   _applyTag(item, today) {
     const policy = this.getPref(this.PREFS.tagPolicy) || "latest";
-    try {
-      if (policy === "stable") {
-        item.addTag("mended", 1);
-        return;
-      }
-      if (policy === "latest") {
-        const existing = item.getTags() || [];
-        for (const t of existing) {
-          if (t.type === 1 && (t.tag === "mended" || /^mended:\d{4}-\d{2}-\d{2}$/.test(t.tag))) {
-            item.removeTag(t.tag);
-          }
+    if (policy === "stable") {
+      item.addTag("mended", 1);
+      return;
+    }
+    if (policy === "latest") {
+      const existing = item.getTags() || [];
+      for (const t of existing) {
+        if (t.type === 1 && (t.tag === "mended" || /^mended:\d{4}-\d{2}-\d{2}$/.test(t.tag))) {
+          item.removeTag(t.tag);
         }
       }
-      item.addTag(`mended:${today}`, 1);
-    } catch (e) {
-      Zotero.debug("Metadata Mender: tagging failed: " + e);
     }
+    item.addTag(`mended:${today}`, 1);
   },
 
   async reconcileItem(item) {
@@ -1288,6 +1309,7 @@ Zotero.MetadataMender = {
   },
 
   async _reconcilePrepared(item, before) {
+    const allowOverwrite = this.getPref(this.PREFS.overwriteMode) === "overwrite";
     const identifierProblem = this._identifierProblem(item);
     if (identifierProblem) return { item, status: "skipped", reason: identifierProblem };
     let doi = this._getDOI(item);
@@ -1313,6 +1335,7 @@ Zotero.MetadataMender = {
 
     const priority = this._getSourcePriority().filter(source => !cran || source === "cran");
     const { records, errors } = await this._fetchAllSources({ doi, pmid, cran }, priority);
+    if (this._cancelRequested) return { item, status: "skipped", reason: "operation cancelled" };
 
     // A correct identifier can still be attached to the wrong local reference.
     // Conflicting title/authorship is a review outcome, not authority to overwrite.
@@ -1336,6 +1359,8 @@ Zotero.MetadataMender = {
       return { item, status: "notfound", reason: "no source had a record" };
     }
 
+    const conflict = this._conflictingIdentifiers(records);
+    if (conflict) return { item, status: "error", reason: conflict, errors: { identity: conflict } };
     await this._enrichWithVenue(records);
 
     const ctx = {
@@ -1344,7 +1369,7 @@ Zotero.MetadataMender = {
       priority,
       pmid,
       cran,
-      mode: this.getPref(this.PREFS.overwriteMode) || "fill",
+      mode: allowOverwrite && this.getPref(this.PREFS.overwriteMode) === "overwrite" ? "overwrite" : "fill",
       today: this._today(),
       changes: [],
       provenance: {},
@@ -1389,6 +1414,7 @@ Zotero.MetadataMender = {
   },
 
   async reconcileSelected(window) {
+    if (this._stopped) return;
     if (this._running) {
       Zotero.alert(window, "Metadata Mender", "A metadata run is already active. Wait or cancel it first.");
       return;
@@ -1401,9 +1427,16 @@ Zotero.MetadataMender = {
     }
   },
 
+  _selectedReferences(window) {
+    const pane = window.ZoteroPane;
+    if (!pane || ("libraryView" in pane && (!pane.libraryView || window.Zotero_Tabs?.selectedType !== "library"))) {
+      return [];
+    }
+    return pane.getSelectedItems().filter(it => it.isRegularItem());
+  },
+
   async _reconcileSelectedBatch(window) {
-    const ZP = window.ZoteroPane;
-    const items = ZP.getSelectedItems().filter((it) => it.isRegularItem());
+    const items = this._selectedReferences(window);
     if (!items.length) {
       const msg = (await this._t(window, "mm-alert-no-selection")) || "No regular items selected.";
       Zotero.alert(window, "Metadata Mender", msg);
@@ -1551,7 +1584,7 @@ Zotero.MetadataMender = {
   addToWindow(window) {
     const doc = window.document;
     const menu = doc.getElementById("zotero-itemmenu");
-    if (!menu) return;
+    if (!menu || this._popupHandlers.some(h => h.window === window)) return;
 
     try {
       if (window.MozXULElement && window.MozXULElement.insertFTLIfNeeded) {
@@ -1580,13 +1613,12 @@ Zotero.MetadataMender = {
 
     const onShowing = () => {
       try {
-        const sel = window.ZoteroPane.getSelectedItems();
-        const hasRegular = sel.some((it) => it.isRegularItem());
+        const hasRegular = this._selectedReferences(window).length > 0;
         menuitem.hidden = !hasRegular;
         sep.hidden = !hasRegular;
       } catch (e) {
-        menuitem.hidden = false;
-        sep.hidden = false;
+        menuitem.hidden = true;
+        sep.hidden = true;
       }
     };
     menu.addEventListener("popupshowing", onShowing);
@@ -1624,6 +1656,6 @@ Zotero.MetadataMender = {
 
   _storeAddedElement(el) {
     if (!el.id) throw new Error("Element must have an id");
-    this.addedElementIDs.push(el.id);
+    if (!this.addedElementIDs.includes(el.id)) this.addedElementIDs.push(el.id);
   },
 };

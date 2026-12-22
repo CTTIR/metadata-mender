@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Reject conflicting provider identities and malformed Extra values. Preserve
+  reviewed fields under unknown settings. Recover after tagging failures.
+- Use OpenAIRE Graph v3 and the host's shared Fluent resource registry.
+- Check candidate checksums in CI and keep the website feed empty before release.
+- Support Zotero 11, check the active second library tab in desktop tests, and
+  reject incomplete or unexpected XPI members before temporary installation.
+
 ### Prepared 0.6.2 candidate
 
 - Preserve every conflicting stable identifier in fill mode and retain manual

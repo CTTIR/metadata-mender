@@ -25,8 +25,8 @@ metadata-mender,lockup.svg,assets/branding/logo-with-name.svg
 metadata-mender,lockup.pdf,assets/branding/logo.pdf
 metadata-mender,lockup.png,assets/branding/logo.png
 metadata-mender,lockup.svg,assets/branding/logo.svg
-metadata-mender,icon-48.png,content/icons/icon@48.png
-metadata-mender,icon-96.png,content/icons/icon@96.png
+metadata-mender,icon-48.png,content/icons/icon_at_48.png
+metadata-mender,icon-96.png,content/icons/icon_at_96.png
 metadata-mender,hex.svg,docs/images/icon-symbol.svg
 metadata-mender,lockup.svg,docs/images/icon.svg
 metadata-mender,lockup-dark.svg,docs/images/logo-dark.svg

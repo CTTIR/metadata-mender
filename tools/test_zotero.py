@@ -1,10 +1,12 @@
 """Opt-in native Zotero checks in a new, disposable profile and data directory."""
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
@@ -47,24 +49,28 @@ def validate_output(output):
     return output
 
 
-def validate_artifact(path):
-    manifest_bytes = (PLUGIN / "manifest.json").read_bytes()
-    with zipfile.ZipFile(path) as archive:
-        if archive.read("manifest.json") != manifest_bytes:
-            raise ValueError("XPI manifest does not match this checkout")
+def runtime_files():
+    builder = runpy.run_path(str(REPO / "tools" / "build.py"))
+    return {file.relative_to(REPO).as_posix() for file in builder["source_files"]()}
+
+
+def validate_artifact(payload):
+    expected = runtime_files()
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         names = archive.namelist()
-        if len(names) != len(set(names)):
-            raise ValueError("XPI contains duplicate entries")
-        for name in names:
-            relative = Path(name)
-            if relative.is_absolute() or ".." in relative.parts or "\\" in name:
-                raise ValueError("XPI contains an unsafe member path")
-            if name.endswith("/"):
-                continue
-            source = REPO / "LICENSE" if name == "LICENSE" else PLUGIN / relative
-            if not source.is_file() or archive.read(name) != source.read_bytes():
+        if len(names) != len(expected) or set(names) != expected:
+            raise ValueError("Unexpected, duplicate, or missing XPI entries")
+        for entry in archive.infolist():
+            name = entry.filename
+            source = REPO / "LICENSE" if name == "LICENSE" else PLUGIN / name
+            if (source.resolve() != source or not source.is_file()
+                    or entry.file_size != source.stat().st_size
+                    or archive.read(entry) != source.read_bytes()):
                 raise ValueError("XPI member differs from source: " + name)
-    return json.loads(manifest_bytes)
+        manifest = json.loads(archive.read("manifest.json"))
+        if not set(manifest["icons"].values()) <= expected:
+            raise ValueError("Missing manifest icon in XPI")
+        return manifest
 
 
 def stop_owned(process):
@@ -93,7 +99,8 @@ def run(args):
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError("--zotero must name an executable Zotero binary")
     artifact = Path(args.xpi).expanduser().resolve()
-    manifest = validate_artifact(artifact)
+    payload = artifact.read_bytes()
+    manifest = validate_artifact(payload)
     output = validate_output(args.output)
     output.mkdir()
     profile, data = output / "profile", output / "data"
@@ -122,25 +129,27 @@ def run(args):
     (profile / "user.js").write_text("\n".join(
         "user_pref(" + json.dumps(k) + ", " + json.dumps(v) + ");" for k, v in prefs.items()) + "\n")
     fixture = REPO / "tests/native/fixture.js"
-    (output / "fixture.js").write_bytes(fixture.read_bytes())
-    (output / "plugin.xpi").write_bytes(artifact.read_bytes())
+    fixture_bytes = fixture.read_bytes()
+    (output / "fixture.js").write_bytes(fixture_bytes)
+    (output / "plugin.xpi").write_bytes(payload)
     harness = output / "harness"
     harness.mkdir()
     harness_id = "native-fixture@local.invalid"
     (harness / "manifest.json").write_text(json.dumps({
         "manifest_version": 2, "name": "Disposable native fixture", "version": "0.0.1",
         "applications": {"zotero": {"id": harness_id, "strict_min_version": "9.0",
-            "strict_max_version": "10.0.*", "update_url": "https://example.invalid/no-updates.json"}}}, indent=2))
+            "strict_max_version": "11.*", "update_url": "https://example.invalid/no-updates.json"}}}, indent=2))
     settings = {"profile": str(profile), "data": str(data), "root": str(output),
                 "artifact": str(output / "plugin.xpi"), "fixture": (output / "fixture.js").as_uri(),
                 "result": str(output / "result.json"), "pluginID": manifest["applications"]["zotero"]["id"]}
-    bootstrap = (REPO / "tests/native/bootstrap.js").read_text().replace("__SETTINGS__", json.dumps(settings))
+    bootstrap_bytes = (REPO / "tests/native/bootstrap.js").read_bytes()
+    bootstrap = bootstrap_bytes.decode("utf-8").replace("__SETTINGS__", json.dumps(settings))
     (harness / "bootstrap.js").write_text(bootstrap)
     (profile / "extensions").mkdir()
     (profile / "extensions" / harness_id).write_text(str(harness))
-    receipt = {"artifact_sha256": digest(artifact.read_bytes()), "fixture_sha256": digest(fixture.read_bytes()),
+    receipt = {"artifact_sha256": digest(payload), "fixture_sha256": digest(fixture_bytes),
                "runner_sha256": digest(Path(__file__).read_bytes()),
-               "bootstrap_sha256": digest((REPO / "tests/native/bootstrap.js").read_bytes()), "executable": str(executable),
+               "bootstrap_sha256": digest(bootstrap_bytes), "executable": str(executable),
                "settings": settings, "timeout_seconds": args.timeout}
     env = dict(os.environ); env["MOZ_NO_REMOTE"] = "1"
     env["TMPDIR"] = str(temporary)

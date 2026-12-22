@@ -22,11 +22,15 @@ function registerLocalization(window) {
         || typeof window.L10nRegistry !== "function") {
       throw new Error("Fluent constructors are unavailable in the current window");
     }
+    // Recent hosts combine all plugin resources before calling startup.
+    // Register a private fallback only on hosts without this service.
+    const registry = window.L10nRegistry.getInstance();
+    if (registry.hasSource?.("zotero-plugins")) return;
     const source = new window.L10nFileSource(
       L10N_SOURCE_NAME, "app", ["en-US"],
       "chrome://metadata-mender/locale/{locale}/"
     );
-    l10nRegistry = window.L10nRegistry.getInstance();
+    l10nRegistry = registry;
     l10nRegistry.registerSources([source]);
     l10nSourceRegistered = true;
   } catch (e) {
@@ -73,7 +77,7 @@ async function startup({ id, version, rootURI }) {
     pluginID: id,
     src: rootURI + "content/preferences.xhtml",
     label: "Metadata Mender",
-    image: rootURI + "content/icons/icon@48.png",
+    image: rootURI + "content/icons/icon_at_48.png",
   });
 }
 

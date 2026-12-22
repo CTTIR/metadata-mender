@@ -169,7 +169,7 @@ test("title discovery requires concordant identity and refuses ambiguous DOI can
     author: [{ family: "Researcher" }], published: { "date-parts": [[2020]] }, "container-title": ["Synthetic Journal"] };
   M._get = async () => ({ message: { items: [candidate] } });
   assert.equal(await M._tryTitleFallback(reference), candidate.DOI);
-  for (const changed of [{ type: "book-chapter" }, { author: [{ family: "Other" }] },
+  for (const changed of [{ type: "book-chapter" }, { author: [{ family: "Other" }] }, { author: [{ family: "Other" }, { family: "Researcher" }] },
     { published: { "date-parts": [[2001]] } }, { "container-title": ["Different Journal"] }]) {
     M._get = async () => ({ message: { items: [{ ...candidate, ...changed }] } });
     assert.equal(await M._tryTitleFallback(reference), null);
@@ -230,4 +230,115 @@ test("mean citedness is labelled accurately without removing independently suppl
   await M.reconcileItem(reference);
   assert.match(reference.getField("extra"), /OpenAlex 2yr mean citedness: 2.50/);
   assert.match(reference.getField("extra"), /Impact Factor: 4.1 \[manually verified\]/);
+});
+
+test("only explicit overwrite permits replacing reviewed values", async () => {
+  for (const mode of ["unknown", "overwrite", "fill"]) {
+    const { M } = setup({ [prefix + "overwriteMode"]: mode });
+    const ref = item({ fields: { volume: "reviewed" } });
+    M.fetchCrossref = async () => ({ DOI: "10.1234/synthetic", volume: "other", title });
+    await M.reconcileItem(ref);
+    assert.equal(ref.getField("volume"), mode === "overwrite" ? "other" : "reviewed");
+  }
+});
+
+test("sources cannot supply contradictory identifiers for the same lookup", async () => {
+  for (const [left, right] of [
+    [{ DOI: "10.1234/one" }, { DOI: "10.1234/two" }],
+    [{ PMCID: "PMC12" }, { PMCID: "PMC13" }],
+    [{ arXivID: "1602.00001" }, { arXivID: "1602.00002" }],
+  ]) {
+    const { M } = setup({ [prefix + "sourcePriority"]: "pubmed,openalex" });
+    M.fetchPubMed = async () => ({ PMID: "123", title, volume: "1", ...left });
+    M.fetchOpenAlex = async () => ({ PMID: "123", title, issue: "2", ...right });
+    const ref = item({ fields: { DOI: "", extra: "PMID: 123" } });
+    assert.equal((await M.reconcileItem(ref)).status, "error");
+    assert.equal(ref.writes.length, 0);
+  }
+});
+
+test("equivalent DOI wrappers agree even when providers differ in case", async () => {
+  const { M } = setup({ [prefix + "sourcePriority"]: "pubmed,openalex" });
+  M.fetchPubMed = async () => ({ PMID: "123", title, DOI: "10.1234/new" });
+  M.fetchOpenAlex = async () => ({ PMID: "123", title, DOI: "https://doi.org/10.1234/NEW", issue: "2" });
+  const ref = item({ fields: { DOI: "", extra: "PMID: 123" } });
+  assert.equal((await M.reconcileItem(ref)).status, "updated");
+  assert.equal(ref.getField("issue"), "2");
+});
+
+test("malformed returned identifiers and multiline Extra values cannot be saved", async () => {
+  for (const bad of [{DOI: "invalid"}, {PMCID: "PMC1\nDOI: 10.1234/unrelated"},
+      {openalexID: "W22\rPMID: 99"}, {oaPdfUrl: "https://example.org/a\nDOI: 10.1234/b"}]) {
+    const { M } = setup({ [prefix + "sourcePriority"]: "openalex" });
+    M.fetchOpenAlex = async () => ({ PMID: "123", title, ...bad });
+    const ref = item({ fields: { DOI: "", extra: "PMID: 123" } });
+    assert.equal((await M.reconcileItem(ref)).status, "error");
+    assert.equal(ref.writes.length, 0);
+  }
+});
+
+test("read-only items and ambiguous Extra fields are skipped before lookups", async () => {
+  for (const extra of ["DOI : 10.1234/conflict", "DOI:\r\nPrivate", "PMID: ", "CRAN : ", "locked"]) {
+    const { M } = setup();
+    let calls = 0;
+    M.fetchCrossref = async () => { calls++; };
+    const ref = item({ fields: { extra } });
+    ref.isEditable = () => extra !== "locked";
+    assert.equal((await M.reconcileItem(ref)).status, "skipped");
+    assert.equal(calls, 0);
+  }
+});
+
+test("tag failures restore reviewed data instead of saving a partial update", async () => {
+  const { M } = setup();
+  const ref = item();
+  ref.addTag = () => { throw Error("tag unavailable"); };
+  await assert.rejects(M.reconcileItem(ref), /original item was reloaded/);
+  assert.equal(ref.saves, 0);
+  assert.equal(ref.getField("publicationTitle"), "");
+});
+
+test("OpenAIRE Graph v3 parses product metadata and selects an open instance of the same DOI", async () => {
+  const { M } = setup();
+  const doi = "10.1234/synthetic";
+  const pid = value => ({ scheme: "doi", value });
+  const copy = (value, label, url) => ({ pids: [pid(value)], accessRight: { label }, urls: [url] });
+  M._get = async url => {
+    assert.equal(url, "https://api.openaire.eu/graph/v3/research-products?pid=10.1234%2Fsynthetic&pageSize=1");
+    return {results: [{mainTitle: title, descriptions: ["<jats:p>Test abstract</jats:p>"],
+      authors: [{ name: "Test", surname: "van der Meer" }],
+      pids: [pid(doi)], instances: [
+        copy("10.1234/other", "OPEN", "https://example.org/different"),
+        copy(doi, "CLOSED", "https://example.org/closed"),
+        copy(doi, "OPEN", "https://example.org/right"),
+      ]}]};
+  };
+  const record = await M.fetchOpenAIRE({doi});
+  assert.equal(record.title, title);
+  assert.equal(record.DOI, doi);
+  assert.equal(record.abstractNote, "Test abstract");
+  assert.equal(record.creators[0].lastName, "van der Meer");
+  assert.equal(record.oaPdfUrl, "https://example.org/right");
+});
+
+test("enabling overwrites during a lookup cannot broaden the original request", async () => {
+  const { M, preferences } = setup();
+  const ref = item({ fields: { volume: "reviewed" } });
+  M.fetchCrossref = async () => {
+    preferences[prefix + "overwriteMode"] = "overwrite";
+    return { DOI: "10.1234/synthetic", volume: "other", title };
+  };
+  await M.reconcileItem(ref);
+  assert.equal(ref.getField("volume"), "reviewed");
+});
+
+test("reader-only windows cannot use stale library selections", () => {
+  const { M } = setup();
+  const window = { ZoteroPane: { libraryView: null, getSelectedItems: () => [item()] },
+    Zotero_Tabs: { selectedType: "reader" } };
+  assert.equal(M._selectedReferences(window).length, 0);
+  window.ZoteroPane.libraryView = {};
+  assert.equal(M._selectedReferences(window).length, 0);
+  window.Zotero_Tabs.selectedType = "library";
+  assert.equal(M._selectedReferences(window).length, 1);
 });

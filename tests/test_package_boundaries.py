@@ -89,6 +89,23 @@ class PackageBoundaries(unittest.TestCase):
             builder.build(self.output)
         self.assertEqual(external.read_bytes(), before)
 
+    def test_only_declared_files_are_packaged_and_icon_paths_must_resolve(self):
+        (self.root / "content" / "local-note.txt").write_text("private")
+        self.assertEqual(len(builder.source_files()), 8)
+        path = self.root / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["icons"]["48"] = "missing.png"
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "icons"):
+            builder.build(self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_pages_serves_no_unpublished_update(self):
+        app = json.loads((SOURCE / "manifest.json").read_text())["applications"]["zotero"]
+        feed = json.loads((SOURCE / "docs/update.json").read_text())
+        self.assertEqual(feed, {"addons": {app["id"]: {"updates": []}}})
+        self.assertIn("- update.json", (SOURCE / "docs/_quarto.yml").read_text())
+
     def test_verification_checks_advertised_hash_and_exact_release_tag(self):
         result = builder.build(self.output)
         metadata = json.loads((self.root / "update.json").read_text())
